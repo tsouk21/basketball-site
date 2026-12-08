@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GBL Advanced Stats</title>
+<script>/* pick the theme before first paint: saved choice, else the system setting */
+document.documentElement.dataset.theme = localStorage.getItem("theme") ||
+  (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anton&family=Inter+Tight:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="style.css?v=9">
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="#/">Stats<span>advanced</span></a>
+    <div id="league-switch" class="league-switch" aria-label="League"></div>
+    <nav>
+      <a href="#/players" data-nav="players">Players</a>
+      <a href="#/teams" data-nav="teams">Teams</a>
+      <a href="#/games" data-nav="games">Games</a>
+      <a href="#/career" data-nav="career">Career</a>
+      <a href="#/glossary" data-nav="glossary">Glossary</a>
+      <a href="#/fantasy" data-nav="fantasy" id="nav-fantasy" class="nav-fantasy" hidden>Fantasy</a>
+    </nav>
+    <div class="topbar-tools">
+      <input id="search" type="search" placeholder="Find a player…" autocomplete="off" list="player-list">
+      <datalist id="player-list"></datalist>
+      <select id="season-select" aria-label="Season"></select>
+      <button id="theme-toggle" type="button"></button>
+    </div>
+  </div>
+</header>
+<main id="app"><p class="muted">Loading…</p></main>
+<footer class="footer">
+  <span>Box scores from <a id="source" href="https://www.esake.gr" target="_blank" rel="noopener">esake.gr</a>. Advanced metrics computed with Basketball-Reference methods adapted to 40-minute games.</span>
+  <span id="updated"></span>
+</footer>
+<script src="app.js?v=12"></script>
+<script src="fantasy.js?v=3"></script>
+</body>
+</html>
