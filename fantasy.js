@@ -22,6 +22,14 @@ async function loadFantasy() {
 }
 
 const fPrice = (p, st) => st.prices[p.id] ?? p.price_est;
+// Expected price change after the next round, by the game's rule: players (points - 1.1 x price) / 25,
+// coaches (points - price) / 40, never below 4 credits.
+const fDelta = (p, st) => {
+  const price = fPrice(p, st), pts = st.outs.includes(p.id) ? 0 : p.proj[0];
+  const next = price + (p.pos === "HC" ? (pts - price) / 40 : (pts - 1.1 * price) / 25);
+  return Math.max(4, next) - price;
+};
+const deltaTxt = v => (Math.abs(v) < 0.05 ? "±0" : `${v > 0 ? "▲" : "▼"}${Math.abs(v).toFixed(1)}`);
 const fProj = (p, st, h = st.horizon) => (st.outs.includes(p.id) ? 0 : p.proj.slice(0, h).reduce((a, b) => a + b, 0));
 
 // ---------------------------------------------------------------- scoring a roster
@@ -165,6 +173,23 @@ function buildBest(st, d) {
     const r = improve(start, cands, st, d, st.budget);
     if (!best || r.score > best.score) best = r;
   }
+  // Swaps of one or two players can get stuck. Kick the search: force each player out in turn (best
+  // affordable replacement), re-optimise without him, then with him allowed back; keep any better roster.
+  const t0 = performance.now();
+  for (let more = !!best; more && performance.now() - t0 < 2500;) {
+    more = false;
+    for (const id of best.ids) {
+      if (st.locks.includes(id) || performance.now() - t0 > 2500) continue;
+      const i = best.ids.indexOf(id), pos = d.byId[id].pos, without = cands.filter(p => p.id !== id);
+      const start = best.ids.slice();
+      const repl = without.filter(p => p.pos === pos && !start.includes(p.id)).sort((a, b) => fProj(b, st) - fProj(a, st))
+        .find(p => { const n = start.slice(); n[i] = p.id; return feasible(n, st, d, st.budget); });
+      if (!repl) continue;
+      start[i] = repl.id;
+      const r = improve(improve(start, without, st, d, st.budget).ids, cands, st, d, st.budget);
+      if (r.score > best.score + 1e-6) { best = r; more = true; break; }
+    }
+  }
   return best;
 }
 
@@ -242,9 +267,10 @@ function fWhy(p, st, d) {
     return g ? `expected margin ${F.sgn1(g.margin)} ${g.home ? "at home vs" : "away at"} ${teamShort(g.opp)}` : "no game";
   }
   const g = p.games.find(x => x.r === 0);
-  const bits = [`${p.pir40} PIR/40`, `~${p.mp_proj} min`];
+  const bits = [`${p.pir40} PIR/40`, `~${p.mp_proj} min${p.mp_extra ? ` (${p.mp_extra > 0 ? "+" : ""}${p.mp_extra} with teammates out)` : ""}`];
   if (g) bits.push(`${g.home ? "home vs" : "at"} ${teamShort(g.opp)} (${Math.round(g.p_win * 100)}% win, opp. factor ${g.opp_factor.toFixed(2)})`);
-  if (p.p_play < 0.9) bits.push(`⚠ ${p.status}`);
+  if (p.injury) bits.push(`${p.injury.status === "out" || p.p_play < 0.6 ? "⚠" : "✚"} ${p.status} (${p.injury.source}; ${Math.round(p.p_play * 100)}% to play)`);
+  else if (p.p_play < 0.9) bits.push(`⚠ ${p.status}`);
   return bits.join(" · ");
 }
 
@@ -314,7 +340,9 @@ async function pageFantasy(params) {
       const sug = suggestTransfers(st, d);
       const order = { G: 0, F: 1, C: 2, HC: 3 }, byPos = (a, b) => order[d.byId[a].pos] - order[d.byId[b].pos];
       const outs = st.mine.filter(id => !sug.ids.includes(id)).sort(byPos), ins = sug.ids.filter(id => !st.mine.includes(id)).sort(byPos);
-      const swaps = outs.map((o, i) => `<li><span class="neg">out</span> ${esc(d.byId[o].name)} (${fPrice(d.byId[o], st).toFixed(1)}) → <span class="pos">in</span> ${esc(d.byId[ins[i]].name)} (${fPrice(d.byId[ins[i]], st).toFixed(1)}, ${esc(teamShort(d.byId[ins[i]].team))})</li>`).join("");
+      const swaps = outs.map((o, i) => `<li><span class="neg">out</span> ${esc(d.byId[o].name)} (${fPrice(d.byId[o], st).toFixed(1)}) → <span class="pos">in</span> ${esc(d.byId[ins[i]].name)} (${fPrice(d.byId[ins[i]], st).toFixed(1)}, ${esc(teamShort(d.byId[ins[i]].team))})
+        <span class="muted" title="Expected price change after the next round (out → in)">· price ${deltaTxt(fDelta(d.byId[o], st))} → ${deltaTxt(fDelta(d.byId[ins[i]], st))}</span></li>`).join("");
+      const value = ids => ids.reduce((a, id) => a + fDelta(d.byId[id], st), 0);
       main = rosterView(st.mine, st, d, "My team") + `
         <section class="froster"><h2>Suggested transfers</h2>
         <div class="controls">
@@ -323,6 +351,7 @@ async function pageFantasy(params) {
         </div>
         ${swaps ? `<ol class="fswaps">${swaps}</ol><p class="note">Projected gain over ${st.horizon === 1 ? "next round" : `the next ${st.horizon} rounds`}:
           <b class="pos">${F.sgn1(sug.score - sug.before)}</b> points (${sug.before.toFixed(1)} → ${sug.score.toFixed(1)}).
+          Expected team value change after the next round: ${F.sgn1(value(st.mine))} credits now, ${F.sgn1(value(sug.ids))} after these transfers.
           <a href="#" id="f-apply">Apply to my team</a></p>` : `<p>No transfer improves your team's projection within ${st.transfers} transfer(s) and your budget.</p>`}
         </section>`;
     }
@@ -342,12 +371,18 @@ async function pageFantasy(params) {
       html: p => `<input class="f-price" data-id="${p.id}" type="number" step="0.1" min="0" value="${fPrice(p, st).toFixed(1)}" title="${isEst(p, st) ? "Estimated: type the real price" : st.prices[p.id] != null ? "Your price" : "Price from the game"}" ${isEst(p, st) ? 'data-est="1"' : ""}>` },
     { key: "p1", label: `R${rnd?.round ?? ""}`, get: p => (st.outs.includes(p.id) ? 0 : p.proj[0]), fmt: F.f1, title: "Projected fantasy points next round" },
     ...(h > 1 ? [{ key: "ph", label: `Next ${h}`, get: p => fProj(p, st), fmt: F.f1, title: `Projected fantasy points, next ${h} rounds` }] : []),
+    { key: "delta", label: "Δ cr", get: p => fDelta(p, st), fmt: v => deltaTxt(v), cls: v => (v >= 0.05 ? "pos" : v <= -0.05 ? "neg" : ""),
+      title: "Expected price change after the next round, from the game's rule: (points - 1.1 x price) / 25 for players, (points - price) / 40 for coaches; a rising player is cheaper to buy now" },
     { key: "value", label: "Pts/cr", get: p => fProj(p, st) / h / fPrice(p, st), fmt: F.f2, title: "Projected points per round per credit" },
     { key: "fp_avg", label: "Avg", fmt: F.f1, title: "Fantasy points per game this season (coach: per game)" },
     { key: "fp_last5", label: "Last 5", fmt: F.f1, title: "Fantasy points per game, last 5 played" },
     { key: "mpg", label: "MPG", fmt: F.f1 },
     { key: "pir40", label: "PIR/40", fmt: F.f1, title: "Projected PIR per 40 minutes (this season, last season and position average blended)" },
-    { key: "status", label: "Status", l: true, get: p => (p.pos === "HC" ? "" : p.status), cls: v => (v && !v.startsWith("played") ? "neg" : "") },
+    { key: "p_play", label: "Play %", get: p => (p.pos === "HC" ? null : p.p_play * 100), fmt: v => (v == null ? "" : Math.round(v)), cls: v => (v == null ? "" : v < 50 ? "neg" : v >= 90 ? "" : "warn"),
+      title: "Chance he plays in the next round: from injury reports (BasketNews, RotoWire) when he's listed, else from missed games" },
+    { key: "status", label: "Status", l: true, get: p => (p.pos === "HC" ? "" : p.status),
+      cls: (v, p) => (!v || v.startsWith("played") ? "" : p && p.injury && p.p_play >= 0.85 ? "pos" : "neg"),
+      title: "Injury report (source in the tooltip of each row's player) or the model's own read of missed games" },
   ];
   const nGames = rnd ? rnd.games.length : 0;
   app().innerHTML = `
@@ -393,19 +428,29 @@ function fHow(d) {
   <ol class="fhow">
     <li><b>Scoring.</b> A player scores his PIR, plus 10% when his team wins. Starters and the sixth man count fully, the other four
       count half, the captain double. Coaches score +10/+20/+25 for wins by 1–10/11–20/21+ and −5/−10/−20 for losses.</li>
-    <li><b>Production.</b> PIR per minute this season, mixed with last season's (half weight) and his position's average
+    <li><b>Production.</b> PIR per minute this season, mixed with last season's (quarter weight) and his position's average (worth 80 minutes)
       (G ${m.position_pir_per_40.G}, F ${m.position_pir_per_40.F}, C ${m.position_pir_per_40.C} PIR/40), so a hot week doesn't fool it.</li>
-    <li><b>Minutes.</b> 60% his last five games (most recent weighted most), 40% his season average.</li>
-    <li><b>Will he play?</b> If he missed his team's last game(s), the projection drops (55% after one miss, 15% after three). Tick <b>Out</b> for known injuries.</li>
+    <li><b>Minutes.</b> 60% his last five games (most recent weighted most), 40% his season average. When a teammate is reported out,
+      75% of the minutes he had been playing go to the others, four times as much to his own position; a player coming back takes some back.
+      Someone out for weeks moves nothing: his teammates' recent minutes already show it. The roster cards show the change (e.g. “+4 min”).</li>
+    <li><b>Will he play?</b> Injury reports come first: <a href="https://www.rotowire.com/euro/injury-report.php" target="_blank" rel="noopener">RotoWire</a>
+      (downloaded with every update) and <a href="https://basketnews.com/news-212393-euroleague-injury-report-updated.html" target="_blank" rel="noopener">BasketNews</a>
+      (saved by hand, used while at most 3 days old; it gives expected return rounds and players cleared to play).
+      Out = 0% until his expected return (unknown return: out next round, then at most 60%); doubtful 25%; uncertain 50%; game-time decision 60%; expected 85%; cleared 95%.
+      Players not listed: 95% if he played his team's last game, 45% after one miss, 20% after two, 10% after three (how often that actually happened in past seasons).
+      ${d.injury_sources ? `Reports used: ${Object.entries(d.injury_sources).map(([k, v]) => `${k} ${esc(v)}`).join(", ")}.` : ""}
+      Tick <b>Out</b> for anything newer.</li>
     <li><b>Matchup.</b> Faster games and weak defences mean more PIR: factor = game pace ÷ league pace (${m.league_pace}) × points the opponent allows ÷ league average (${m.league_ortg} per 100).
-      Home players get +2%, away −2%.</li>
+      Home players get +4%, away −4%.</li>
     <li><b>Win bonus and coaches.</b> The win chance comes from schedule-adjusted team ratings (this season blended with last) and home court
       (${m.home_court_points} points), with a ${m.margin_sd}-point spread of results. Coaches are projected from the same margin.</li>
     <li><b>Roster search.</b> Every roster is scored with its best lineup per round: formation (2-2-1, 1-2-2, 2-1-2, 1-3-1, 3-1-1), sixth man and captain.
       The search starts from several greedy rosters (trading off points and price) and keeps swapping one or two players while the projection improves,
       inside the budget, positions and 6-per-club limit.</li>
-    <li><b>Prices.</b> The game moves a price after each round by (points − 1.1 × price) ÷ 25, so prices settle near points ÷ 1.1. Estimates use that;
-      enter the real prices for exact budgets.</li>
+    <li><b>Prices.</b> The game moves a price after each round by (points − 1.1 × price) ÷ 25 (coaches (points − price) ÷ 40), so prices settle near points ÷ 1.1.
+      The <b>Δ cr</b> column applies that to the next round's projection: buy risers early, sell fallers before they drop. Without the game's price file, prices are estimated the same way.</li>
+    <li><b>Tested.</b> The settings were tuned by projecting every round of the last three seasons from earlier games only and comparing with what happened
+      (about 24,000 player-games). Single games are noisy: even tuned, projections and results correlate about 0.5 for regulars, so treat close calls as coin flips.</li>
   </ol></section>`;
 }
 

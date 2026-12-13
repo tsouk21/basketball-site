@@ -131,6 +131,7 @@ table.stats tr.partial td { color: var(--muted); }
 td.rk { color: var(--muted); width: 1%; }
 .pos { color: var(--good); }
 .neg { color: var(--bad); }
+.warn { color: var(--accent); }
 .w { color: var(--good); font-weight: 700; }
 .L { color: var(--bad); font-weight: 700; }
 

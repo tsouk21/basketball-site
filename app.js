@@ -97,7 +97,7 @@ function table(id, cols, rows, opts = {}) {
   const body = data.map((r, i) => `<tr class="${r._cls || ""}">${cols.map(c => {
     const v = c.get ? c.get(r) : r[c.key];
     const html = c.html ? c.html(r, i) : c.fmt ? c.fmt(v) : esc(v);
-    const cls = [c.l ? "l" : "", c.cls ? (typeof c.cls === "function" ? c.cls(v) : c.cls) : ""].join(" ");
+    const cls = [c.l ? "l" : "", c.cls ? (typeof c.cls === "function" ? c.cls(v, r) : c.cls) : ""].join(" ");
     return `<td class="${cls}">${html}</td>`;
   }).join("")}</tr>`).join("");
   const foot = opts.foot ? `<tfoot>${opts.foot}</tfoot>` : "";
