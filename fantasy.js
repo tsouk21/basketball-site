@@ -436,7 +436,7 @@ function fHow(d) {
     <li><b>Will he play?</b> Injury reports come first: <a href="https://www.rotowire.com/euro/injury-report.php" target="_blank" rel="noopener">RotoWire</a>
       (downloaded with every update) and <a href="https://basketnews.com/news-212393-euroleague-injury-report-updated.html" target="_blank" rel="noopener">BasketNews</a>
       (saved by hand, used while at most 3 days old; it gives expected return rounds and players cleared to play).
-      Out = 0% until his expected return (unknown return: out next round, then at most 60%); doubtful 25%; uncertain 50%; game-time decision 60%; expected 85%; cleared 95%.
+      Out = 0% until his expected return (unknown return: out next round, then 60%); doubtful 25%; uncertain 50%; game-time decision 60%; expected 85%; cleared 95%.
       Players not listed: 95% if he played his team's last game, 45% after one miss, 20% after two, 10% after three (how often that actually happened in past seasons).
       ${d.injury_sources ? `Reports used: ${Object.entries(d.injury_sources).map(([k, v]) => `${k} ${esc(v)}`).join(", ")}.` : ""}
       Tick <b>Out</b> for anything newer.</li>
